@@ -120,6 +120,32 @@ describe("browser action planner", () => {
     expect(prompt).toContain('"generatedText": "AI news draft\\nDo not publish."');
   });
 
+  test("includes redacted value metadata instead of raw DOM values", () => {
+    const prompt = createBrowserDomActionPlanPrompt({
+      message: "Fill the login form.",
+      snapshot: {
+        ...snapshot,
+        elements: [
+          {
+            ...snapshot.elements[0],
+            tagName: "input",
+            role: "textbox",
+            label: "Password",
+            text: "",
+            inputType: "password",
+            hasValue: true,
+            valueLength: 18,
+          },
+        ],
+      },
+      locale: "en-US",
+    });
+
+    expect(prompt).toContain('"hasValue": true');
+    expect(prompt).toContain('"valueLength": 18');
+    expect(prompt).not.toContain("super-secret");
+  });
+
   test("drops unsafe or invented DOM targets from action plans", () => {
     const plan = normalizeBrowserDomActionPlan(
       {

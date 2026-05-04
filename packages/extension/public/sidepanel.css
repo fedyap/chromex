@@ -5015,6 +5015,24 @@ button.primary,
   height: 16px;
 }
 
+.remote-bridge-control {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.remote-bridge-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.remote-bridge-row .settings-select-shell,
+.remote-bridge-input {
+  flex: 1 1 210px;
+}
+
 .settings-compact-button {
   min-height: 36px;
   padding: 0 12px;

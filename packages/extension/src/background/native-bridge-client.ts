@@ -1,13 +1,11 @@
+import type { BridgeRequestOptions, BridgeTransport } from "./bridge-transport.js";
+import { toFriendlyNativeHostErrorMessage } from "./native-host-errors.js";
+
 type BridgeMessage = {
   id?: string;
   result?: unknown;
   error?: { message: string };
   event?: unknown;
-};
-
-type BridgeRequestOptions = {
-  timeoutMs?: number;
-  timeoutMessage?: string;
 };
 
 type PendingBridgeRequest = {
@@ -16,11 +14,9 @@ type PendingBridgeRequest = {
   timer?: ReturnType<typeof setTimeout>;
 };
 
-import { toFriendlyNativeHostErrorMessage } from "./native-host-errors.js";
-
 const NATIVE_HOST_NAME = "com.codex.sidepanel.bridge";
 
-export class NativeBridgeClient {
+export class NativeBridgeClient implements BridgeTransport {
   #port: chrome.runtime.Port | null = null;
   #lastDisconnectError: string | null = null;
   #pending = new Map<string, PendingBridgeRequest>();

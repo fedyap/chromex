@@ -837,6 +837,9 @@ const state = {
     enabledCodexSkillIds: [],
     autoCompactConversations: true,
     customSiteSuggestions: [],
+    bridgeTransport: "native",
+    remoteBridgeUrl: "",
+    remoteBridgeTokenConfigured: false,
   } as ExtensionSettings,
   composerSelectionStart: 0,
   composerSelectionEnd: 0,
@@ -2339,7 +2342,7 @@ async function applyInitialSettingsSnapshot(): Promise<void> {
 function normalizeSettingsForState(settings: ExtensionSettings): ExtensionSettings {
   return {
     ...settings,
-    allowBrowserActions: true,
+    allowBrowserActions: settings.allowBrowserActions === true,
     browserActionPermissionMode: normalizeBrowserActionPermissionMode(settings.browserActionPermissionMode),
     planModeEnabled: settings.planModeEnabled === true,
     playwrightBrowserControlEnabled: settings.playwrightBrowserControlEnabled === true,
@@ -7544,6 +7547,13 @@ function renderWorkspaceView(strings: ReturnType<typeof getUiStrings>): string {
               { expanded: true },
             ),
             renderSettingsRow(
+              "bridge-transport",
+              "Bridge transport",
+              "Use the local native host or a personal gateway running on your server.",
+              renderRemoteBridgeSettings(),
+              { expanded: true },
+            ),
+            renderSettingsRow(
               strings.labels.nativeHost,
               renderNativeHostDetail(strings, nativeHostHealth),
               renderSettingsStatusPill(renderNativeHostStatus(strings, nativeHostHealth), nativeHostHealth.tone),
@@ -8090,10 +8100,15 @@ function openNativeTextDialog(
 
 async function startCodexOauthLogin(): Promise<void> {
   try {
-    await sendRuntimeMessage({ type: "account.login.start", loginType: "chatgpt" });
+    const result = await sendRuntimeMessage<{ userCode?: string; verificationUrl?: string; authUrl?: string }>({
+      type: "account.login.start",
+      loginType: "chatgpt",
+    });
     await scheduleInitialize();
     state.initError = "";
-    state.actionStatus = "";
+    state.actionStatus = result.userCode
+      ? `Enter device code ${result.userCode} in the verification page.`
+      : "";
   } catch (error) {
     state.initError = toUserFacingRuntimeError(error);
     render();
@@ -8449,7 +8464,7 @@ async function resetSettingsFromUi(): Promise<void> {
     }>({ type: "settings.reset" });
     state.settings = {
       ...result.settings,
-      allowBrowserActions: true,
+      allowBrowserActions: result.settings.allowBrowserActions === true,
       browserActionPermissionMode: normalizeBrowserActionPermissionMode(result.settings.browserActionPermissionMode),
       uiLanguage: normalizeUiLanguageSetting(result.settings.uiLanguage),
       uiTheme: normalizeUiThemeSetting(result.settings.uiTheme),
@@ -8732,6 +8747,57 @@ function renderThemeSelect(): string {
 
 function renderSettingsStatusPill(label: string, tone: "ok" | "warn" | "neutral"): string {
   return `<span class="settings-status-pill ${tone}">${escapeHtml(label)}</span>`;
+}
+
+function renderRemoteBridgeSettings(): string {
+  const remoteEnabled = state.settings.bridgeTransport === "remote";
+  const tokenLabel = state.settings.remoteBridgeTokenConfigured
+    ? "Gateway token saved; leave blank to keep it"
+    : "Gateway token";
+  const statusTone = remoteEnabled && state.settings.remoteBridgeUrl && state.settings.remoteBridgeTokenConfigured
+    ? "ok"
+    : remoteEnabled
+      ? "warn"
+      : "neutral";
+  const statusLabel = remoteEnabled
+    ? state.settings.remoteBridgeTokenConfigured
+      ? "Remote gateway"
+      : "Token required"
+    : "Native host";
+  return `
+    <form id="remote-bridge-settings-form" class="remote-bridge-control">
+      <div class="remote-bridge-row">
+        <label class="settings-select-shell">
+          <select id="setting-bridge-transport" aria-label="Bridge transport">
+            <option value="native" ${remoteEnabled ? "" : "selected"}>Native local</option>
+            <option value="remote" ${remoteEnabled ? "selected" : ""}>Remote gateway</option>
+          </select>
+          <span aria-hidden="true">${renderUiIcon("chevron-down")}</span>
+        </label>
+        ${renderSettingsStatusPill(statusLabel, statusTone)}
+      </div>
+      <input
+        id="setting-remote-bridge-url"
+        class="profile-editor-input remote-bridge-input"
+        type="url"
+        inputmode="url"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="wss://gateway.example.com/rpc"
+        value="${escapeAttribute(state.settings.remoteBridgeUrl)}"
+      />
+      <div class="remote-bridge-row">
+        <input
+          id="setting-remote-bridge-token"
+          class="profile-editor-input remote-bridge-input"
+          type="password"
+          autocomplete="off"
+          placeholder="${escapeAttribute(tokenLabel)}"
+        />
+        <button id="save-remote-bridge-settings" class="settings-compact-button" type="submit">Save</button>
+      </div>
+    </form>
+  `;
 }
 
 function renderNativeHostStatus(strings: ReturnType<typeof getUiStrings>, health: NativeHostHealth): string {
@@ -11192,6 +11258,26 @@ async function updatePlaywrightRuntimeEnabled(enabled: boolean): Promise<void> {
   scheduleConversationPersist();
 }
 
+async function saveRemoteBridgeSettings(): Promise<void> {
+  const transportValue = root.querySelector<HTMLSelectElement>("#setting-bridge-transport")?.value;
+  const remoteBridgeUrl = root.querySelector<HTMLInputElement>("#setting-remote-bridge-url")?.value.trim() ?? "";
+  const remoteBridgeToken = root.querySelector<HTMLInputElement>("#setting-remote-bridge-token")?.value ?? "";
+  const bridgeTransport: ExtensionSettings["bridgeTransport"] = transportValue === "remote" ? "remote" : "native";
+  const message: Record<string, unknown> = {
+    type: "settings.update",
+    settings: {
+      bridgeTransport,
+      remoteBridgeUrl,
+    },
+  };
+  if (remoteBridgeToken.trim()) {
+    message.remoteBridgeToken = remoteBridgeToken;
+  }
+  state.settings = await sendRuntimeMessage<ExtensionSettings>(message);
+  state.actionStatus = bridgeTransport === "remote" ? "Remote gateway settings saved." : "Native bridge settings saved.";
+  render();
+}
+
 function isRuntimeGatedStructuredInput(input: CodexStructuredInput): boolean {
   return getCodexSkillRuntimeRequirement(input) === "playwright";
 }
@@ -13225,6 +13311,11 @@ function bindEvents(): void {
       settings: { allowVoiceNavigation: (event.currentTarget as HTMLInputElement).checked },
     });
     render();
+  });
+
+  root.querySelector<HTMLFormElement>("#remote-bridge-settings-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void saveRemoteBridgeSettings();
   });
 
   root.querySelector<HTMLButtonElement>("#composer-permission-menu-trigger")?.addEventListener("click", () => {

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, expect, test } from "vitest";
 
 import { assertApiKeyLoginExplicitlyConfirmed } from "../src/background/api-key-login-guard.js";
@@ -26,5 +29,11 @@ describe("API-key login guard", () => {
         confirmed: true,
       }),
     ).toThrow(/requires entering an API key/u);
+  });
+
+  test("uses device-code login when the bridge transport is remote", () => {
+    const backgroundSource = readFileSync(resolve(process.cwd(), "src/background/index.ts"), "utf8");
+
+    expect(backgroundSource).toContain('settings.bridgeTransport === "remote" ? "chatgptDeviceCode" : "chatgpt"');
   });
 });

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, expect, test } from "vitest";
 
 import {
@@ -233,5 +236,13 @@ describe("permission plans", () => {
       origins: ["https://example.org/*"],
       rationale: "Allow Codex to read this site.",
     });
+  });
+
+  test("requires explicit confirmation for remote DOM mutations", () => {
+    const backgroundSource = readFileSync(resolve(process.cwd(), "src/background/index.ts"), "utf8");
+
+    expect(backgroundSource).toContain('operation === "page.dom.perform"');
+    expect(backgroundSource).toContain('settings.bridgeTransport === "remote"');
+    expect(backgroundSource).toContain("Remote browser actions require confirmation.");
   });
 });

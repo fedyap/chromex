@@ -67,6 +67,7 @@ import {
   getSelectedProfileId,
   getSelectedReasoningEffort,
   getSelectedServiceTier,
+  getRemoteBridgeToken,
   getStoredSettings,
   listDeletedProfileIds,
   listConversations,
@@ -78,7 +79,9 @@ import {
   deleteCustomProfile,
   saveSkill,
   resetStoredSettings,
+  restrictLocalStorageAccessToTrustedContexts,
   setCurrentConversationId,
+  setRemoteBridgeToken,
   setSelectedModel,
   setSelectedProfileId,
   setSelectedReasoningEffort,
@@ -88,7 +91,7 @@ import {
   deleteSkill,
 } from "./storage.js";
 import { resolveVisibleCurrentConversation } from "./conversation-history.js";
-import { NativeBridgeClient } from "./native-bridge-client.js";
+import { createBridgeTransport, createMutableBridgeTransport } from "./bridge-transport.js";
 import { assertApiKeyLoginExplicitlyConfirmed } from "./api-key-login-guard.js";
 import { createUserProfileTemplate, updateUserProfileTemplate } from "../profile-templates.js";
 import { inferActionCardsForOpenTab } from "./site-suggestions.js";
@@ -185,7 +188,10 @@ import {
   resolvePaperPdfSourceUrl,
 } from "./pdf-page-context.js";
 
-const bridge = new NativeBridgeClient();
+const bridge = createMutableBridgeTransport();
+void restrictLocalStorageAccessToTrustedContexts().catch((error) => {
+  console.warn("Failed to restrict chrome.storage.local access to trusted contexts.", error);
+});
 const UI_BRIDGE_TIMEOUT_MS = 4000;
 const UI_CONTEXT_TIMEOUT_MS = 2500;
 const PLAYWRIGHT_RUNTIME_INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
@@ -627,7 +633,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           });
           return;
         case "settings.update":
-          sendResponse(await handleSettingsUpdate(message.settings ?? {}));
+          sendResponse(await handleSettingsUpdate(
+            message.settings ?? {},
+            typeof message.remoteBridgeToken === "string" ? message.remoteBridgeToken : undefined,
+          ));
           return;
         case "settings.reset": {
           const settings = await resetStoredSettings();
@@ -1302,11 +1311,13 @@ async function handleAccountLogin(
     });
   }
 
-  const result = await bridge.request<{ authUrl?: string }>("account.login.start", {
-    type: "chatgpt",
+  const settings = await getStoredSettings();
+  const result = await bridge.request<{ authUrl?: string; verificationUrl?: string; userCode?: string }>("account.login.start", {
+    type: settings.bridgeTransport === "remote" ? "chatgptDeviceCode" : "chatgpt",
   });
-  if (result.authUrl) {
-    await chrome.tabs.create({ url: result.authUrl });
+  const verificationUrl = result.verificationUrl ?? result.authUrl;
+  if (verificationUrl) {
+    await chrome.tabs.create({ url: verificationUrl });
   }
   return result;
 }
@@ -4510,10 +4521,17 @@ async function getWorkspaceHarness(): Promise<WorkspaceHarnessSnapshot> {
   return harness;
 }
 
-async function handleSettingsUpdate(patch: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
+async function handleSettingsUpdate(patch: Partial<ExtensionSettings>, remoteBridgeToken?: string): Promise<ExtensionSettings> {
   const previousSettings = await getStoredSettings();
+  if (typeof remoteBridgeToken === "string") {
+    await setRemoteBridgeToken(remoteBridgeToken);
+  }
   const settings = await updateStoredSettings(patch);
+  await configureBridgeTransport(settings);
   if (
+    previousSettings.bridgeTransport === settings.bridgeTransport &&
+    previousSettings.remoteBridgeUrl === settings.remoteBridgeUrl &&
+    !remoteBridgeToken &&
     !shouldRefreshCatalogAfterSettingsUpdate({
       previousWorkspaceRoot: previousSettings.workspaceRoot,
       nextWorkspaceRoot: settings.workspaceRoot,
@@ -4549,6 +4567,7 @@ async function syncRuntimeConfigAndNormalizeSettings(): Promise<{
   runtimeConfig: RuntimeConfigSnapshot;
 }> {
   let settings = await getStoredSettings();
+  await configureBridgeTransport(settings);
   await softTimeout(syncBridgeRuntimeConfig(settings), UI_BRIDGE_TIMEOUT_MS, undefined, "runtime.config.update");
 
   let runtimeConfig = await softTimeout(
@@ -4560,6 +4579,7 @@ async function syncRuntimeConfigAndNormalizeSettings(): Promise<{
 
   if (runtimeConfig.configuredCodexBinPathInvalid && settings.codexBinPath) {
     settings = await updateStoredSettings({ codexBinPath: "" });
+    await configureBridgeTransport(settings);
     await softTimeout(
       syncBridgeRuntimeConfig(settings),
       UI_BRIDGE_TIMEOUT_MS,
@@ -4575,6 +4595,11 @@ async function syncRuntimeConfigAndNormalizeSettings(): Promise<{
   }
 
   return { settings, runtimeConfig };
+}
+
+async function configureBridgeTransport(settings: ExtensionSettings): Promise<void> {
+  const remoteToken = settings.bridgeTransport === "remote" ? await getRemoteBridgeToken() : "";
+  bridge.setTransport(createBridgeTransport(settings, { remoteToken }));
 }
 
 async function ensureHistoryPermission(): Promise<boolean> {
@@ -4758,6 +4783,22 @@ async function ensureOperationAllowed(operation: HarnessPermissionOperation, con
     browserActionPermissionMode: settings.browserActionPermissionMode,
     confirmedOperations: confirmed ? [operation] : [],
   });
+
+  if (
+    operation === "page.dom.perform" &&
+    settings.bridgeTransport === "remote" &&
+    result.decision === "allow" &&
+    !confirmed
+  ) {
+    return {
+      ok: false as const,
+      response: {
+        error: "Remote browser actions require confirmation.",
+        requiresConfirmation: true,
+        confirmationOperation: operation,
+      },
+    };
+  }
 
   if (result.decision === "allow") {
     return { ok: true as const };

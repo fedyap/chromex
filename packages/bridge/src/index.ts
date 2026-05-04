@@ -26,6 +26,8 @@ export {
 } from "./platform.js";
 export { createCodexTurnInput, createCodexTurnInputItems } from "./prompt.js";
 export { BridgeRpcRouter } from "./router.js";
+export { createBridgeRuntime } from "./runtime.js";
+export type { BridgeRuntime, BridgeRuntimeEventSink } from "./runtime.js";
 export { InMemoryBridgeSecrets } from "./secrets.js";
 export { ExternalSkillArchiveStore } from "./skill-archives.js";
 export type * from "./types.js";

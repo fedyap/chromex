@@ -210,6 +210,9 @@ export interface ExtensionSettings {
   enabledCodexSkillIds: string[];
   autoCompactConversations: boolean;
   customSiteSuggestions: CustomSiteSuggestion[];
+  bridgeTransport: "native" | "remote";
+  remoteBridgeUrl: string;
+  remoteBridgeTokenConfigured: boolean;
 }
 
 export interface CustomSiteSuggestion {

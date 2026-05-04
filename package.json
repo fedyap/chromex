@@ -11,6 +11,7 @@
   "scripts": {
     "prepare:workspace": "npm run build --workspace @codex-sidepanel/shared && npm run build --workspace @codex-sidepanel/bridge",
     "build": "npm run build --workspace @codex-sidepanel/shared && npm run build --workspace @codex-sidepanel/bridge && npm run build --workspace @codex-sidepanel/native-host && npm run build --workspace @codex-sidepanel/server && npm run build --workspace @codex-sidepanel/extension",
+    "build:personal-extension": "CHROMEX_PERSONAL_REMOTE_BUILD=1 CHROMEX_DEFAULT_BRIDGE_TRANSPORT=remote npm run build --workspace @codex-sidepanel/extension",
     "test": "npm run prepare:workspace && npm run test --workspace @codex-sidepanel/shared && npm run test --workspace @codex-sidepanel/bridge && npm run test --workspace @codex-sidepanel/native-host && npm run test --workspace @codex-sidepanel/server && npm run test --workspace @codex-sidepanel/extension",
     "typecheck": "npm run prepare:workspace && npm run typecheck --workspace @codex-sidepanel/bridge && npm run typecheck --workspace @codex-sidepanel/native-host && npm run typecheck --workspace @codex-sidepanel/server && npm run typecheck --workspace @codex-sidepanel/extension",
     "lint": "npm run lint --workspaces --if-present",

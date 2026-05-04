@@ -2,6 +2,10 @@ import { collectArxivAdapterPayload, isArxivUrl } from "../adapters/arxiv.js";
 import { collectGoogleWorkspaceAdapterPayload, isGoogleWorkspaceUrl } from "../adapters/google-workspace.js";
 import { collectPdfAdapterPayload, isLikelyPdfUrl } from "../adapters/pdf.js";
 import { collectYouTubeAdapterPayload, collectYouTubePlaybackState, isYouTubeUrl } from "../adapters/youtube.js";
+import {
+  createDomActionValueMetadata,
+  shouldRedactDomActionText,
+} from "../dom-action-redaction.js";
 import { collectBodyText } from "./dom-text.js";
 import { extractCssImageUrls, sortEditablePageImageCandidates, type EditablePageImageCandidate } from "../page-image-target.js";
 import { createSelectedTextContextExcerpt } from "../page-selection-context.js";
@@ -1811,7 +1815,16 @@ function describeDomActionElement(ref: string, element: HTMLElement): BrowserDom
   const rect = element.getBoundingClientRect();
   const input = element instanceof HTMLInputElement ? element : null;
   const anchor = element instanceof HTMLAnchorElement ? element : null;
-  const value = getElementValue(element);
+  const redactText = shouldRedactDomActionText({
+    tagName: element.tagName,
+    role: element.getAttribute("role"),
+    contentEditable: element.getAttribute("contenteditable"),
+    ariaMultiline: element.getAttribute("aria-multiline"),
+    dataLexicalEditor: element.getAttribute("data-lexical-editor"),
+    dataSlateEditor: element.getAttribute("data-slate-editor"),
+    className: element.className,
+  });
+  const valueMetadata = getElementValueMetadata(element) ?? getEditorValueMetadata(element, redactText);
   const placeholder = getElementPlaceholder(element);
   const ariaExpanded = element.getAttribute("aria-expanded") || "";
   const ariaHasPopup = element.getAttribute("aria-haspopup") || "";
@@ -1820,10 +1833,10 @@ function describeDomActionElement(ref: string, element: HTMLElement): BrowserDom
     ref,
     role: element.getAttribute("role") || inferDomActionRole(element),
     tagName: element.tagName.toLowerCase(),
-    label: getElementLabel(element),
-    text: normalizeDomActionText(element.innerText || element.textContent || "").slice(0, 180),
+    label: getElementLabel(element, redactText),
+    text: redactText ? "" : normalizeDomActionText(element.innerText || element.textContent || "").slice(0, 180),
     selector: buildElementSelector(element),
-    ...(value ? { value } : {}),
+    ...(valueMetadata ? { hasValue: valueMetadata.hasValue, valueLength: valueMetadata.valueLength } : {}),
     ...(anchor?.href ? { href: anchor.href } : {}),
     ...(input?.type ? { inputType: input.type } : {}),
     ...(placeholder ? { placeholder } : {}),
@@ -2189,7 +2202,7 @@ function performScrollAction(element: HTMLElement | null, step: BrowserDomAction
   });
 }
 
-function getElementLabel(element: HTMLElement): string {
+function getElementLabel(element: HTMLElement, redactText = false): string {
   const labelledBy = element.getAttribute("aria-labelledby");
   const labelledByText = labelledBy
     ? labelledBy
@@ -2202,17 +2215,18 @@ function getElementLabel(element: HTMLElement): string {
         .map((label) => label.innerText || label.textContent || "")
         .join(" ")
     : "";
-  return normalizeDomActionText(
+  const explicitLabel = normalizeDomActionText(
     element.getAttribute("aria-label") ||
       labelledByText ||
       inputLabels ||
       element.getAttribute("placeholder") ||
       element.getAttribute("title") ||
-      (element instanceof HTMLInputElement ? element.value : "") ||
-      element.innerText ||
-      element.textContent ||
       "",
   ).slice(0, 160);
+  if (explicitLabel || redactText) {
+    return explicitLabel;
+  }
+  return normalizeDomActionText(element.innerText || element.textContent || "").slice(0, 160);
 }
 
 function getElementPlaceholder(element: HTMLElement): string {
@@ -2227,11 +2241,21 @@ function getElementPlaceholder(element: HTMLElement): string {
   );
 }
 
-function getElementValue(element: HTMLElement): string {
+function getElementValueMetadata(element: HTMLElement): ReturnType<typeof createDomActionValueMetadata> | null {
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
-    return element.value.slice(0, 200);
+    return createDomActionValueMetadata(element.value);
   }
-  return "";
+  return null;
+}
+
+function getEditorValueMetadata(
+  element: HTMLElement,
+  redactText: boolean,
+): ReturnType<typeof createDomActionValueMetadata> | null {
+  if (!redactText) {
+    return null;
+  }
+  return createDomActionValueMetadata(element.innerText || element.textContent || "");
 }
 
 function isTextEntryCandidate(element: HTMLElement): boolean {

@@ -35,7 +35,12 @@ const STORAGE_KEYS = {
   skills: "codex.sidepanel.skills",
   profiles: "codex.sidepanel.profiles",
   deletedProfileIds: "codex.sidepanel.deletedProfileIds",
+  remoteBridgeToken: "codex.sidepanel.remoteBridgeToken",
 } as const;
+
+const DEFAULT_BRIDGE_TRANSPORT: ExtensionSettings["bridgeTransport"] =
+  process.env.CHROMEX_DEFAULT_BRIDGE_TRANSPORT === "remote" ? "remote" : "native";
+const DEFAULT_REMOTE_BRIDGE_URL = process.env.CHROMEX_DEFAULT_REMOTE_BRIDGE_URL?.trim() ?? "";
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   uiLanguage: "auto",
@@ -56,6 +61,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   enabledCodexSkillIds: [],
   autoCompactConversations: true,
   customSiteSuggestions: [],
+  bridgeTransport: DEFAULT_BRIDGE_TRANSPORT,
+  remoteBridgeUrl: DEFAULT_REMOTE_BRIDGE_URL,
+  remoteBridgeTokenConfigured: false,
 };
 
 const CONVERSATION_KEYS = [STORAGE_KEYS.conversations, STORAGE_KEYS.currentConversationId] as const;
@@ -67,9 +75,10 @@ export async function getStoredSettings(): Promise<ExtensionSettings> {
     | ExtensionSettings
     | undefined;
   const settings = { ...DEFAULT_SETTINGS, ...result };
+  const remoteBridgeTokenConfigured = await hasRemoteBridgeToken();
   return {
     ...settings,
-    allowBrowserActions: true,
+    allowBrowserActions: settings.allowBrowserActions === true,
     uiLanguage: normalizeUiLanguageSetting(settings.uiLanguage),
     uiTheme: normalizeUiThemeSetting(settings.uiTheme),
     preferredVoice: normalizeCodexRealtimeVoice(settings.preferredVoice),
@@ -79,15 +88,18 @@ export async function getStoredSettings(): Promise<ExtensionSettings> {
     playwrightBrowserControlEnabled: settings.playwrightBrowserControlEnabled === true,
     enabledCodexSkillIds: normalizeEnabledCodexSkillIds(settings.enabledCodexSkillIds),
     customSiteSuggestions: normalizeCustomSiteSuggestions(settings.customSiteSuggestions),
+    bridgeTransport: settings.bridgeTransport === "remote" ? "remote" : "native",
+    remoteBridgeUrl: normalizeRemoteBridgeUrl(settings.remoteBridgeUrl),
+    remoteBridgeTokenConfigured,
   };
 }
 
 export async function updateStoredSettings(patch: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
   const current = await getStoredSettings();
-  const next = {
+  const next: ExtensionSettings = {
     ...current,
     ...patch,
-    allowBrowserActions: true,
+    allowBrowserActions: (patch.allowBrowserActions ?? current.allowBrowserActions) === true,
     uiLanguage: normalizeUiLanguageSetting(patch.uiLanguage ?? current.uiLanguage),
     uiTheme: normalizeUiThemeSetting(patch.uiTheme ?? current.uiTheme),
     preferredVoice: normalizeCodexRealtimeVoice(patch.preferredVoice ?? current.preferredVoice),
@@ -105,12 +117,45 @@ export async function updateStoredSettings(patch: Partial<ExtensionSettings>): P
     customSiteSuggestions: normalizeCustomSiteSuggestions(
       patch.customSiteSuggestions ?? current.customSiteSuggestions,
     ),
+    bridgeTransport: normalizeBridgeTransport(patch.bridgeTransport ?? current.bridgeTransport),
+    remoteBridgeUrl: normalizeRemoteBridgeUrl(patch.remoteBridgeUrl ?? current.remoteBridgeUrl),
+    remoteBridgeTokenConfigured: await hasRemoteBridgeToken(),
   };
   await chrome.storage.local.set({ [STORAGE_KEYS.settings]: next });
   if (current.rememberChats !== next.rememberChats) {
     await migrateConversationRetention(next.rememberChats);
   }
   return next;
+}
+
+export async function restrictLocalStorageAccessToTrustedContexts(): Promise<void> {
+  await chrome.storage.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" });
+}
+
+export async function getRemoteBridgeToken(): Promise<string> {
+  const result = (await chrome.storage.local.get(STORAGE_KEYS.remoteBridgeToken))[STORAGE_KEYS.remoteBridgeToken];
+  return typeof result === "string" ? result : "";
+}
+
+export async function setRemoteBridgeToken(token: string): Promise<void> {
+  const trimmed = token.trim();
+  if (!trimmed) {
+    await chrome.storage.local.remove(STORAGE_KEYS.remoteBridgeToken);
+    return;
+  }
+  await chrome.storage.local.set({ [STORAGE_KEYS.remoteBridgeToken]: trimmed });
+}
+
+async function hasRemoteBridgeToken(): Promise<boolean> {
+  return Boolean(await getRemoteBridgeToken());
+}
+
+function normalizeRemoteBridgeUrl(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizeBridgeTransport(value: unknown): ExtensionSettings["bridgeTransport"] {
+  return value === "remote" ? "remote" : "native";
 }
 
 function normalizeBrowserActionPermissionMode(value: unknown): BrowserActionPermissionMode {
@@ -123,7 +168,7 @@ function normalizeVoiceInputAudioSource(value: unknown): VoiceInputAudioSource {
 
 export async function resetStoredSettings(): Promise<ExtensionSettings> {
   await chrome.storage.local.set({ [STORAGE_KEYS.settings]: DEFAULT_SETTINGS });
-  await chrome.storage.local.remove(STORAGE_KEYS.deletedProfileIds);
+  await chrome.storage.local.remove([STORAGE_KEYS.deletedProfileIds, STORAGE_KEYS.remoteBridgeToken]);
   await migrateConversationRetention(DEFAULT_SETTINGS.rememberChats);
   return getStoredSettings();
 }

@@ -1,92 +1,10 @@
 import readline from "node:readline";
 
-import { CodexBrowserActionPlane } from "./browser-actions.js";
-import { CodexAgenticRouterPlane } from "./agentic-router.js";
-import { AppServerCodexPlane, CodexImagePlane, CodexVoicePlane } from "./codex-plane.js";
-import { CodexAppServerClient } from "./codex-app-server.js";
-import { BridgeDiagnosticLogStore } from "./diagnostics.js";
-import { BridgeHarnessRuntime } from "./harness.js";
-import { BridgeImageAssetStore, resolveGeneratedImageOutputDir } from "./image-assets.js";
-import { BridgeLocalFilePlane } from "./local-files.js";
-import { BridgeRpcRouter } from "./router.js";
-import { InMemoryBridgeSecrets } from "./secrets.js";
-import { ExternalSkillArchiveStore } from "./skill-archives.js";
-import { PlaywrightRuntimeManager } from "./playwright-runtime.js";
+import { createBridgeRuntime } from "./runtime.js";
 import type { BridgeRequest } from "./types.js";
 
-const secrets = new InMemoryBridgeSecrets();
-const client = new CodexAppServerClient({
-  experimentalApi: true,
-  enabledFeatures: ["realtime_conversation", "goals", "collaboration_modes"],
-});
-const harness = new BridgeHarnessRuntime();
-const diagnostics = new BridgeDiagnosticLogStore();
-const externalSkills = new ExternalSkillArchiveStore(harness.resolveUserPath("external-skills"));
-const playwrightRuntime = new PlaywrightRuntimeManager();
-const imageAssets = new BridgeImageAssetStore({
-  outputDir: async () => resolveGeneratedImageOutputDir(await harness.getWorkspaceRoot()),
-  diagnostics,
-});
-const router = new BridgeRpcRouter({
-  codex: new AppServerCodexPlane({
-    client,
-    harness,
-    secrets,
-    emitEvent: emit,
-    imageAssets,
-    diagnostics,
-  }),
-  voice: new CodexVoicePlane({
-    client,
-    harness,
-    emitEvent: emit,
-    diagnostics,
-  }),
-  image: new CodexImagePlane(harness, { imageAssets, diagnostics }),
-  localFiles: new BridgeLocalFilePlane(),
-  route: new CodexAgenticRouterPlane({
-    client,
-    harness,
-  }),
-  browserAction: new CodexBrowserActionPlane({
-    client,
-    harness,
-  }),
-  workspace: {
-    readHarness: async () => harness.readSnapshot(),
-    readConfig: async () => {
-      const runtime = await client.inspectRuntime();
-      return {
-        workspaceRoot: await harness.getWorkspaceRoot(),
-        codexBinPath: client.getConfiguredCommand(),
-        resolvedCodexBinPath: runtime.resolvedCommand,
-        codexBinSource: runtime.source,
-        configuredCodexBinPathInvalid: runtime.configuredCommandInvalid,
-      };
-    },
-    updateConfig: async (config) => {
-      await harness.configure(
-        typeof config.workspaceRoot === "string" ? { workspaceRoot: config.workspaceRoot } : {},
-      );
-      await client.configure(typeof config.codexBinPath === "string" ? { command: config.codexBinPath } : {});
-      const runtime = await client.inspectRuntime();
-      return {
-        workspaceRoot: await harness.getWorkspaceRoot(),
-        codexBinPath: client.getConfiguredCommand(),
-        resolvedCodexBinPath: runtime.resolvedCommand,
-        codexBinSource: runtime.source,
-        configuredCodexBinPathInvalid: runtime.configuredCommandInvalid,
-      };
-    },
-    readPlaywrightRuntime: async () => playwrightRuntime.readStatus(),
-    installPlaywrightRuntime: async () => playwrightRuntime.installChromium(),
-    listExternalSkills: async (params) => externalSkills.listSkills(params?.cwd ?? (await harness.getWorkspaceRoot())),
-    listExternalSkillRoots: async () => externalSkills.listScanRoots(),
-    installSkillArchive: async (params) =>
-      externalSkills.installArchive(params, params.cwd ?? (await harness.getWorkspaceRoot())),
-  },
-  diagnostics,
-});
+const runtime = createBridgeRuntime({ emit });
+const { router, diagnostics } = runtime;
 
 void diagnostics.record("bridge.started", {
   pid: process.pid,
@@ -157,7 +75,7 @@ async function shutdown(): Promise<void> {
 
   shuttingDown = true;
   lineReader.close();
-  await client.shutdown().catch(() => undefined);
+  await runtime.shutdown().catch(() => undefined);
   process.exit(0);
 }
 

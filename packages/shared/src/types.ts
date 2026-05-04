@@ -527,6 +527,8 @@ export interface BrowserDomElementSnapshot {
   text: string;
   selector: string;
   value?: string;
+  hasValue?: boolean;
+  valueLength?: number;
   href?: string;
   inputType?: string;
   placeholder?: string;
