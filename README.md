@@ -89,17 +89,30 @@ If `where codex` prints `C:\Users\<you>\AppData\Roaming\npm\codex.cmd`, open Chr
 
 ## Runtime Boundary
 
-Chromex uses this boundary:
+The default public build uses the local native bridge boundary:
 
 ```text
 Chrome Extension -> Native Messaging Host -> Local Bridge -> codex app-server
 ```
+
+The personal gateway build keeps the same bridge runtime on a private server and
+connects the extension over an authenticated WebSocket:
+
+```text
+Chrome Extension -> Remote Private Gateway -> Bridge Runtime -> codex app-server
+```
+
+Use the native bridge for normal local installs. Use the remote private gateway
+only for a single-user deployment where the server owns `CODEX_HOME`, Codex
+login state, gateway tokens, and localhost-only helper APIs. The raw Codex
+app-server transport is never exposed directly.
 
 The source tree is organized as:
 
 - `packages/extension`: Chrome MV3 side-panel extension
 - `packages/bridge`: local bridge daemon for Codex app-server and multimodal workflows
 - `packages/native-host`: Chrome Native Messaging relay
+- `packages/server`: private gateway HTTP/WebSocket server for personal deployments
 - `packages/shared`: shared types, policies, profiles, and helpers
 
 ## Private Marathon Coach Gateway

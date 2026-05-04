@@ -1,5 +1,25 @@
 # Evolution Log
 
+## 2026-05-04 - Remote Bridge Extension Hardening
+
+- Intent: separate the extension/bridge personal gateway work from the private
+  server PR and document the runtime split.
+- Changes: added the remote bridge transport, extracted bridge runtime
+  construction for reuse by native and server runtimes, added remote gateway
+  settings, redacted DOM action values, preserved disabled browser-action
+  settings, and documented native-vs-remote runtime boundaries.
+- Safety impact: remote browser actions require explicit confirmation,
+  `chrome.storage.local` is restricted to trusted extension contexts when
+  supported, remote auth failure does not release queued RPC calls, and DOM
+  action snapshots expose value presence/length instead of raw field content.
+- Deploy/runtime impact: native local installs remain the default; personal
+  remote builds can be produced with `npm run build:personal-extension`.
+- Verification: `npm run prepare:workspace`, bridge/extension test and
+  typecheck, root `npm run test`, root `npm run typecheck`, and
+  `npm run build:personal-extension`.
+- Next questions: push PR1 first, then open this branch as a stacked PR against
+  the private gateway branch or rebase it after PR1 lands.
+
 ## 2026-05-04 - Gateway PR Split And Codex Exec Hardening
 
 - Intent: preserve the deployed private gateway work as a focused server PR
